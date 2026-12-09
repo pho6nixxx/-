@@ -1,0 +1,1237 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Интерактивная доска</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
+html, body { width: 100%; height: 100%; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f5f5f7; }
+
+#app { position: relative; width: 100%; height: 100%; overflow: hidden; }
+
+/* Холст */
+#viewport { position: absolute; top: 0; left: 0; width: 100%; height: 100%; overflow: hidden; cursor: default; }
+#world { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+#grid { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
+#svg-layer { position: absolute; top: 0; left: 0; overflow: visible; }
+#html-layer { position: absolute; top: 0; left: 0; pointer-events: none; }
+#html-layer > * { pointer-events: auto; }
+
+/* Левая панель */
+#toolbar { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); background: rgba(255,255,255,0.95); backdrop-filter: blur(10px); border-radius: 14px; padding: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.1); display: flex; flex-direction: column; gap: 4px; z-index: 100; }
+.tool-btn { width: 42px; height: 42px; border: none; background: transparent; border-radius: 10px; cursor: pointer; display: flex; align-items: center; justify-content: center; position: relative; transition: all 0.15s; }
+.tool-btn:hover { background: #f0f0f2; }
+.tool-btn.active { background: #e8f0fe; }
+.tool-btn svg { width: 22px; height: 22px; stroke: #333; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.tool-btn.active svg { stroke: #1a73e8; }
+.color-dot { position: absolute; bottom: 4px; right: 4px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid white; box-shadow: 0 1px 3px rgba(0,0,0,0.3); }
+.tool-sep { height: 1px; background: #e0e0e0; margin: 4px 2px; }
+
+/* Цветовая палитра ручки */
+#pen-colors { position: absolute; left: 62px; top: 50%; transform: translateY(-50%); background: white; border-radius: 12px; padding: 6px; box-shadow: 0 4px 20px rgba(0,0,0,0.15); display: none; flex-direction: column; gap: 4px; z-index: 101; }
+#pen-colors.show { display: flex; }
+.color-btn { width: 32px; height: 32px; border-radius: 50%; border: 2px solid white; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,0.2); }
+.color-btn.active { border-color: #1a73e8; transform: scale(1.1); }
+
+/* Верхняя панель */
+#topbar { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); background: rgba(255,255,255,0.95); backdrop-filter: blur(10px); border-radius: 12px; padding: 8px 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.1); display: flex; gap: 8px; align-items: center; z-index: 100; }
+.top-btn { background: transparent; border: none; padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 13px; color: #333; font-weight: 500; }
+.top-btn:hover { background: #f0f0f2; }
+.top-btn.primary { background: #1a73e8; color: white; }
+.top-btn.primary:hover { background: #1557b0; }
+#zoom-display { font-size: 13px; color: #555; min-width: 50px; text-align: center; font-weight: 500; }
+#save-status { font-size: 12px; color: #888; display: flex; align-items: center; gap: 4px; }
+#save-status .dot { width: 8px; height: 8px; border-radius: 50%; background: #34a853; }
+#save-status.saving .dot { background: #fbbc04; }
+#save-status.error .dot { background: #ea4335; }
+
+/* Выделение */
+.selection-box { fill: rgba(26,115,232,0.1); stroke: #1a73e8; stroke-width: 1; stroke-dasharray: 4 2; pointer-events: none; }
+.resize-handle { fill: white; stroke: #1a73e8; stroke-width: 1.5; cursor: pointer; }
+.resize-handle:hover { fill: #1a73e8; }
+
+/* Элементы */
+.el-sticker { background: #fef3c7; border-radius: 8px; padding: 12px; min-width: 120px; min-height: 80px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); cursor: move; font-size: 14px; line-height: 1.4; }
+.el-sticker.editing { cursor: text; }
+.el-text { color: #222; font-size: 16px; cursor: move; white-space: pre-wrap; min-width: 20px; }
+.el-text.editing { cursor: text; }
+.el-code { background: #1e1e1e; color: #d4d4d4; font-family: 'Consolas', monospace; font-size: 13px; padding: 12px; border-radius: 8px; min-width: 200px; min-height: 100px; overflow: auto; white-space: pre; }
+.el-table { background: white; border: 1px solid #ddd; border-collapse: collapse; }
+.el-table td, .el-table th { border: 1px solid #ddd; padding: 6px 10px; min-width: 60px; font-size: 13px; }
+.el-table th { background: #f5f5f7; cursor: pointer; user-select: none; }
+.el-table th:hover { background: #e8f0fe; }
+.el-table td.editing, .el-table th.editing { padding: 0; }
+.el-table td.editing input, .el-table th.editing input { width: 100%; border: none; padding: 6px 10px; font-size: 13px; outline: none; }
+.el-image { max-width: 100%; max-height: 100%; pointer-events: none; }
+.el-video { pointer-events: none; }
+.el-link { color: #1a73e8; text-decoration: underline; cursor: pointer; font-size: 14px; }
+
+/* Контекстное меню */
+#context-menu { position: absolute; background: white; border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.15); padding: 4px; z-index: 200; display: none; min-width: 180px; }
+#context-menu.show { display: block; }
+.ctx-item { padding: 8px 12px; cursor: pointer; font-size: 13px; border-radius: 4px; display: flex; justify-content: space-between; }
+.ctx-item:hover { background: #f0f0f2; }
+.ctx-item .shortcut { color: #888; font-size: 12px; }
+.ctx-sep { height: 1px; background: #e0e0e0; margin: 4px 0; }
+
+/* Модальные окна */
+.modal-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.4); z-index: 300; display: none; align-items: center; justify-content: center; }
+.modal-overlay.show { display: flex; }
+.modal { background: white; border-radius: 12px; padding: 24px; min-width: 320px; max-width: 90%; box-shadow: 0 10px 40px rgba(0,0,0,0.2); }
+.modal h3 { margin-bottom: 16px; font-size: 18px; }
+.modal input, .modal textarea, .modal select { width: 100%; padding: 8px 12px; border: 1px solid #ddd; border-radius: 6px; font-size: 14px; margin-bottom: 12px; font-family: inherit; }
+.modal textarea { min-height: 100px; resize: vertical; }
+.modal-btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+.modal-btns button { padding: 8px 16px; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; }
+.modal-btns .cancel { background: #f0f0f2; color: #333; }
+.modal-btns .ok { background: #1a73e8; color: white; }
+
+/* Подсказки */
+.hint { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.75); color: white; padding: 8px 16px; border-radius: 20px; font-size: 12px; z-index: 100; pointer-events: none; opacity: 0; transition: opacity 0.3s; }
+.hint.show { opacity: 1; }
+
+/* Курсоры других пользователей */
+.remote-cursor { position: absolute; pointer-events: none; z-index: 50; transition: all 0.1s; }
+.remote-cursor svg { width: 20px; height: 20px; }
+.remote-cursor .name { position: absolute; left: 16px; top: 16px; background: rgba(0,0,0,0.7); color: white; padding: 2px 6px; border-radius: 4px; font-size: 11px; white-space: nowrap; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="viewport">
+    <div id="world">
+      <svg id="grid" width="100%" height="100%">
+        <defs>
+          <pattern id="dotPattern" x="0" y="0" width="20" height="20" patternUnits="userSpaceOnUse">
+            <circle cx="10" cy="10" r="1" fill="#c0c0c0"/>
+          </pattern>
+        </defs>
+        <rect width="100%" height="100%" fill="url(#dotPattern)"/>
+      </svg>
+      <svg id="svg-layer"></svg>
+      <div id="html-layer"></div>
+    </div>
+  </div>
+
+  <div id="toolbar">
+    <button class="tool-btn active" data-tool="select" title="Выделение (V)">
+      <svg viewBox="0 0 24 24"><path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/></svg>
+    </button>
+    <button class="tool-btn" data-tool="hand" title="Рука (H)">
+      <svg viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-4 0v1M14 10V4a2 2 0 0 0-4 0v6M10 10V6a2 2 0 0 0-4 0v8l-1.3-1.3a2 2 0 0 0-2.83 2.83L7 21h10a2 2 0 0 0 2-2v-6a2 2 0 0 0-4 0"/></svg>
+    </button>
+    <div class="tool-sep"></div>
+    <button class="tool-btn" data-tool="pen" title="Ручка (P)">
+      <svg viewBox="0 0 24 24"><path d="M12 19l7-7 3 3-7 7-3-3zM18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/></svg>
+      <div class="color-dot" id="pen-color-indicator" style="background:#000"></div>
+    </button>
+    <button class="tool-btn" data-tool="eraser" title="Ластик (E)">
+      <svg viewBox="0 0 24 24"><path d="M20 20H7L3 16l9-9 8 8-4 4zM6 11l8 8"/></svg>
+    </button>
+    <div class="tool-sep"></div>
+    <button class="tool-btn" data-tool="sticker" title="Стикер (S)">
+      <svg viewBox="0 0 24 24"><path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5L15.5 3zM14 3v6h6"/></svg>
+    </button>
+    <button class="tool-btn" data-tool="text" title="Текст (T)">
+      <svg viewBox="0 0 24 24"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg>
+    </button>
+    <button class="tool-btn" data-tool="code" title="Код (C)">
+      <svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+    </button>
+    <button class="tool-btn" data-tool="table" title="Таблица (Н)">
+      <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+    </button>
+    <div class="tool-sep"></div>
+    <button class="tool-btn" data-tool="image" title="Изображение">
+      <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+    </button>
+    <button class="tool-btn" data-tool="video" title="Видео">
+      <svg viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+    </button>
+    <button class="tool-btn" data-tool="link" title="Ссылка">
+      <svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+    </button>
+    <button class="tool-btn" data-tool="connector" title="Соединитель (A)">
+      <svg viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+    </button>
+  </div>
+
+  <div id="pen-colors">
+    <div class="color-btn active" data-color="#000000" style="background:#000"></div>
+    <div class="color-btn" data-color="#e03131" style="background:#e03131"></div>
+    <div class="color-btn" data-color="#1971c2" style="background:#1971c2"></div>
+    <div class="color-btn" data-color="#2f9e44" style="background:#2f9e44"></div>
+    <div class="color-btn" data-color="#f08c00" style="background:#f08c00"></div>
+    <div class="color-btn" data-color="#862e9c" style="background:#862e9c"></div>
+  </div>
+
+  <div id="topbar">
+    <button class="top-btn" id="btn-undo" title="Отменить (Ctrl+Z)">↶ Отменить</button>
+    <button class="top-btn" id="btn-redo" title="Повторить (Ctrl+Y)">↷ Повторить</button>
+    <div style="width:1px;height:20px;background:#ddd"></div>
+    <button class="top-btn" id="btn-zoom-out" title="Уменьшить (-)">−</button>
+    <span id="zoom-display">100%</span>
+    <button class="top-btn" id="btn-zoom-in" title="Увеличить (+)">+</button>
+    <button class="top-btn" id="btn-zoom-reset" title="Сбросить (0)">100%</button>
+    <button class="top-btn" id="btn-fit" title="Вместить всё">⊞ В экран</button>
+    <div style="width:1px;height:20px;background:#ddd"></div>
+    <button class="top-btn" id="btn-export-png">PNG</button>
+    <button class="top-btn" id="btn-export-json">JSON</button>
+    <button class="top-btn" id="btn-import">Импорт</button>
+    <div style="width:1px;height:20px;background:#ddd"></div>
+    <div id="save-status"><div class="dot"></div><span>Сохранено</span></div>
+  </div>
+
+  <div id="context-menu"></div>
+  <div class="hint" id="hint"></div>
+
+  <input type="file" id="file-input" style="display:none" accept="image/*,.csv,.xlsx,.json">
+</div>
+
+<script>
+// ============ УТИЛИТЫ ============
+const uid = () => 'el_' + Math.random().toString(36).substr(2, 9);
+const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+// ============ СОСТОЯНИЕ ============
+const state = {
+  elements: [],
+  selection: new Set(),
+  tool: 'select',
+  penColor: '#000000',
+  zoom: 1,
+  panX: 0,
+  panY: 0,
+  history: [],
+  historyIndex: -1,
+  maxHistory: 100,
+  isPanning: false,
+  isDrawing: false,
+  isDragging: false,
+  isResizing: false,
+  isSelecting: false,
+  dragStart: null,
+  currentPath: null,
+  resizeHandle: null,
+  resizeStart: null,
+  connectorStart: null,
+  spaceHeld: false,
+  clipboard: null,
+  autosaveTimer: null,
+  saveStatus: 'saved'
+};
+
+// ============ DOM ============
+const viewport = document.getElementById('viewport');
+const world = document.getElementById('world');
+const svgLayer = document.getElementById('svg-layer');
+const htmlLayer = document.getElementById('html-layer');
+const zoomDisplay = document.getElementById('zoom-display');
+const saveStatus = document.getElementById('save-status');
+const contextMenu = document.getElementById('context-menu');
+const hint = document.getElementById('hint');
+const fileInput = document.getElementById('file-input');
+
+// ============ ТРАНСФОРМАЦИИ ============
+function updateTransform() {
+  world.style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`;
+  zoomDisplay.textContent = Math.round(state.zoom * 100) + '%';
+  // Обновляем размер сетки
+  const pattern = document.getElementById('dotPattern');
+  const gridSize = 20 * state.zoom;
+  pattern.setAttribute('width', gridSize);
+  pattern.setAttribute('height', gridSize);
+  pattern.setAttribute('x', state.panX % gridSize);
+  pattern.setAttribute('y', state.panY % gridSize);
+}
+
+function screenToWorld(sx, sy) {
+  return {
+    x: (sx - state.panX) / state.zoom,
+    y: (sy - state.panY) / state.zoom
+  };
+}
+
+function setZoom(newZoom, cx, cy) {
+  const oldZoom = state.zoom;
+  newZoom = clamp(newZoom, 0.1, 8);
+  if (cx === undefined) { cx = window.innerWidth / 2; cy = window.innerHeight / 2; }
+  state.panX = cx - (cx - state.panX) * (newZoom / oldZoom);
+  state.panY = cy - (cy - state.panY) * (newZoom / oldZoom);
+  state.zoom = newZoom;
+  updateTransform();
+}
+
+function fitAll() {
+  if (state.elements.length === 0) {
+    state.zoom = 1; state.panX = 0; state.panY = 0;
+    updateTransform(); return;
+  }
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  state.elements.forEach(el => {
+    minX = Math.min(minX, el.x);
+    minY = Math.min(minY, el.y);
+    maxX = Math.max(maxX, el.x + (el.width || 200));
+    maxY = Math.max(maxY, el.y + (el.height || 100));
+  });
+  const pad = 80;
+  const w = maxX - minX + pad * 2;
+  const h = maxY - minY + pad * 2;
+  const zoom = Math.min(window.innerWidth / w, window.innerHeight / h, 1);
+  state.zoom = zoom;
+  state.panX = (window.innerWidth - w * zoom) / 2 - (minX - pad) * zoom;
+  state.panY = (window.innerHeight - h * zoom) / 2 - (minY - pad) * zoom;
+  updateTransform();
+}
+
+// ============ ИСТОРИЯ ============
+function saveHistory() {
+  state.history = state.history.slice(0, state.historyIndex + 1);
+  state.history.push(JSON.parse(JSON.stringify(state.elements)));
+  if (state.history.length > state.maxHistory) state.history.shift();
+  state.historyIndex = state.history.length - 1;
+  triggerAutosave();
+}
+
+function undo() {
+  if (state.historyIndex > 0) {
+    state.historyIndex--;
+    state.elements = JSON.parse(JSON.stringify(state.history[state.historyIndex]));
+    state.selection.clear();
+    render();
+    triggerAutosave();
+  }
+}
+
+function redo() {
+  if (state.historyIndex < state.history.length - 1) {
+    state.historyIndex++;
+    state.elements = JSON.parse(JSON.stringify(state.history[state.historyIndex]));
+    state.selection.clear();
+    render();
+    triggerAutosave();
+  }
+}
+
+// ============ АВТОСОХРАНЕНИЕ ============
+function triggerAutosave() {
+  state.saveStatus = 'saving';
+  updateSaveStatus();
+  clearTimeout(state.autosaveTimer);
+  state.autosaveTimer = setTimeout(() => {
+    try {
+      localStorage.setItem('board_data', JSON.stringify({
+        elements: state.elements,
+        zoom: state.zoom,
+        panX: state.panX,
+        panY: state.panY
+      }));
+      state.saveStatus = 'saved';
+    } catch(e) {
+      state.saveStatus = 'error';
+    }
+    updateSaveStatus();
+  }, 500);
+}
+
+function updateSaveStatus() {
+  saveStatus.className = state.saveStatus;
+  const labels = { saved: 'Сохранено', saving: 'Сохранение...', error: 'Ошибка' };
+  saveStatus.querySelector('span').textContent = labels[state.saveStatus];
+}
+
+function loadFromStorage() {
+  try {
+    const data = JSON.parse(localStorage.getItem('board_data'));
+    if (data) {
+      state.elements = data.elements || [];
+      state.zoom = data.zoom || 1;
+      state.panX = data.panX || 0;
+      state.panY = data.panY || 0;
+      saveHistory();
+      updateTransform();
+      render();
+    }
+  } catch(e) {}
+}
+
+// ============ РЕНДЕРИНГ ============
+function render() {
+  svgLayer.innerHTML = '';
+  htmlLayer.innerHTML = '';
+  
+  // Соединительные линии
+  state.elements.filter(e => e.type === 'connector').forEach(el => renderConnector(el));
+  
+  // Остальные элементы
+  state.elements.forEach(el => {
+    if (el.type === 'pen') renderPen(el);
+    else if (el.type === 'sticker') renderSticker(el);
+    else if (el.type === 'text') renderText(el);
+    else if (el.type === 'code') renderCode(el);
+    else if (el.type === 'table') renderTable(el);
+    else if (el.type === 'image') renderImage(el);
+    else if (el.type === 'video') renderVideo(el);
+    else if (el.type === 'link') renderLink(el);
+  });
+  
+  // Выделение
+  if (state.selection.size > 0) renderSelection();
+}
+
+function renderPen(el) {
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', el.d);
+  path.setAttribute('stroke', el.color);
+  path.setAttribute('stroke-width', el.width || 3);
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke-linecap', 'round');
+  path.setAttribute('stroke-linejoin', 'round');
+  path.dataset.id = el.id;
+  svgLayer.appendChild(path);
+}
+
+function renderConnector(el) {
+  const from = state.elements.find(e => e.id === el.fromId);
+  const to = state.elements.find(e => e.id === el.toId);
+  if (!from || !to) return;
+  const fc = getElementCenter(from);
+  const tc = getElementCenter(to);
+  const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+  line.setAttribute('x1', fc.x); line.setAttribute('y1', fc.y);
+  line.setAttribute('x2', tc.x); line.setAttribute('y2', tc.y);
+  line.setAttribute('stroke', el.color || '#666');
+  line.setAttribute('stroke-width', el.width || 2);
+  line.setAttribute('stroke-dasharray', el.dashed ? '5,5' : 'none');
+  line.setAttribute('marker-end', 'url(#arrowhead)');
+  line.dataset.id = el.id;
+  svgLayer.appendChild(line);
+}
+
+function getElementCenter(el) {
+  const w = el.width || 100, h = el.height || 50;
+  return { x: el.x + w/2, y: el.y + h/2 };
+}
+
+function renderSticker(el) {
+  const div = document.createElement('div');
+  div.className = 'el-sticker';
+  div.style.left = el.x + 'px';
+  div.style.top = el.y + 'px';
+  div.style.width = (el.width || 160) + 'px';
+  div.style.minHeight = (el.height || 80) + 'px';
+  div.style.background = el.color || '#fef3c7';
+  div.textContent = el.content || '';
+  div.dataset.id = el.id;
+  div.addEventListener('dblclick', (e) => { e.stopPropagation(); startTextEdit(el, div); });
+  htmlLayer.appendChild(div);
+}
+
+function renderText(el) {
+  const div = document.createElement('div');
+  div.className = 'el-text';
+  div.style.left = el.x + 'px';
+  div.style.top = el.y + 'px';
+  div.style.fontSize = (el.fontSize || 16) + 'px';
+  div.style.color = el.color || '#222';
+  div.style.fontWeight = el.bold ? 'bold' : 'normal';
+  div.style.fontStyle = el.italic ? 'italic' : 'normal';
+  div.textContent = el.content || '';
+  div.dataset.id = el.id;
+  div.addEventListener('dblclick', (e) => { e.stopPropagation(); startTextEdit(el, div); });
+  htmlLayer.appendChild(div);
+}
+
+function renderCode(el) {
+  const div = document.createElement('div');
+  div.className = 'el-code';
+  div.style.left = el.x + 'px';
+  div.style.top = el.y + 'px';
+  div.style.width = (el.width || 300) + 'px';
+  div.style.minHeight = (el.height || 150) + 'px';
+  div.textContent = el.content || '';
+  div.dataset.id = el.id;
+  div.addEventListener('dblclick', (e) => { e.stopPropagation(); startTextEdit(el, div, true); });
+  htmlLayer.appendChild(div);
+}
+
+function renderTable(el) {
+  const table = document.createElement('table');
+  table.className = 'el-table';
+  table.style.left = el.x + 'px';
+  table.style.top = el.y + 'px';
+  table.dataset.id = el.id;
+  
+  const rows = el.rows || [['Ячейка 1', 'Ячейка 2'], ['Ячейка 3', 'Ячейка 4']];
+  const merged = el.merged || [];
+  
+  rows.forEach((row, ri) => {
+    const tr = document.createElement('tr');
+    row.forEach((cell, ci) => {
+      if (merged.some(m => m.r1 === ri && m.c1 === ci && (m.r2 !== ri || m.c2 !== ci))) return;
+      const m = merged.find(m => m.r1 === ri && m.c1 === ci);
+      const td = document.createElement(ri === 0 && el.hasHeader ? 'th' : 'td');
+      if (m) { td.rowSpan = m.r2 - m.r1 + 1; td.colSpan = m.c2 - m.c1 + 1; }
+      td.textContent = cell;
+      td.dataset.r = ri; td.dataset.c = ci;
+      td.addEventListener('dblclick', (e) => { e.stopPropagation(); startCellEdit(el, td, ri, ci); });
+      if (ri === 0 && el.hasHeader) {
+        td.addEventListener('click', (e) => { if (!td.classList.contains('editing')) sortTable(el, ci); });
+      }
+      tr.appendChild(td);
+    });
+    table.appendChild(tr);
+  });
+  table.style.position = 'absolute';
+  htmlLayer.appendChild(table);
+}
+
+function renderImage(el) {
+  const img = document.createElement('img');
+  img.className = 'el-image';
+  img.src = el.src;
+  img.style.left = el.x + 'px';
+  img.style.top = el.y + 'px';
+  img.style.width = (el.width || 200) + 'px';
+  img.style.height = (el.height || 150) + 'px';
+  img.style.objectFit = 'contain';
+  img.dataset.id = el.id;
+  htmlLayer.appendChild(img);
+}
+
+function renderVideo(el) {
+  const video = document.createElement('video');
+  video.className = 'el-video';
+  video.src = el.src;
+  video.controls = true;
+  video.style.left = el.x + 'px';
+  video.style.top = el.y + 'px';
+  video.style.width = (el.width || 320) + 'px';
+  video.style.height = (el.height || 240) + 'px';
+  video.dataset.id = el.id;
+  htmlLayer.appendChild(video);
+}
+
+function renderLink(el) {
+  const a = document.createElement('a');
+  a.className = 'el-link';
+  a.href = el.url;
+  a.target = '_blank';
+  a.style.left = el.x + 'px';
+  a.style.top = el.y + 'px';
+  a.textContent = el.label || el.url;
+  a.dataset.id = el.id;
+  htmlLayer.appendChild(a);
+}
+
+function renderSelection() {
+  const sel = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  sel.setAttribute('pointer-events', 'none');
+  
+  state.selection.forEach(id => {
+    const el = state.elements.find(e => e.id === id);
+    if (!el) return;
+    const w = el.width || 100, h = el.height || 50;
+    const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    rect.setAttribute('x', el.x - 2); rect.setAttribute('y', el.y - 2);
+    rect.setAttribute('width', w + 4); rect.setAttribute('height', h + 4);
+    rect.setAttribute('class', 'selection-box');
+    sel.appendChild(rect);
+    
+    // 8 ручек
+    const handles = [
+      {x: el.x - 4, y: el.y - 4, cursor: 'nw-resize', pos: 'nw'},
+      {x: el.x + w/2 - 4, y: el.y - 4, cursor: 'n-resize', pos: 'n'},
+      {x: el.x + w - 4, y: el.y - 4, cursor: 'ne-resize', pos: 'ne'},
+      {x: el.x + w - 4, y: el.y + h/2 - 4, cursor: 'e-resize', pos: 'e'},
+      {x: el.x + w - 4, y: el.y + h - 4, cursor: 'se-resize', pos: 'se'},
+      {x: el.x + w/2 - 4, y: el.y + h - 4, cursor: 's-resize', pos: 's'},
+      {x: el.x - 4, y: el.y + h - 4, cursor: 'sw-resize', pos: 'sw'},
+      {x: el.x - 4, y: el.y + h/2 - 4, cursor: 'w-resize', pos: 'w'}
+    ];
+    handles.forEach(h => {
+      const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      r.setAttribute('x', h.x); r.setAttribute('y', h.y);
+      r.setAttribute('width', 8); r.setAttribute('height', 8);
+      r.setAttribute('class', 'resize-handle');
+      r.style.cursor = h.cursor;
+      r.dataset.pos = h.pos;
+      r.dataset.elId = id;
+      r.setAttribute('pointer-events', 'all');
+      sel.appendChild(r);
+    });
+  });
+  svgLayer.appendChild(sel);
+}
+
+// ============ РЕДАКТИРОВАНИЕ ТЕКСТА ============
+function startTextEdit(el, div, isCode = false) {
+  div.classList.add('editing');
+  div.contentEditable = true;
+  div.focus();
+  const range = document.createRange();
+  range.selectNodeContents(div);
+  const sel = window.getSelection();
+  sel.removeAllRanges(); sel.addRange(range);
+  
+  const finish = () => {
+    div.contentEditable = false;
+    div.classList.remove('editing');
+    el.content = div.textContent;
+    div.removeEventListener('blur', finish);
+    div.removeEventListener('keydown', onKey);
+    saveHistory();
+    render();
+  };
+  const onKey = (e) => {
+    if (e.key === 'Escape' || (e.key === 'Enter' && !isCode && !e.shiftKey)) {
+      e.preventDefault(); div.blur();
+    }
+  };
+  div.addEventListener('blur', finish);
+  div.addEventListener('keydown', onKey);
+}
+
+function startCellEdit(el, td, ri, ci) {
+  td.classList.add('editing');
+  const input = document.createElement('input');
+  input.value = td.textContent;
+  td.textContent = '';
+  td.appendChild(input);
+  input.focus(); input.select();
+  
+  const finish = () => {
+    el.rows[ri][ci] = input.value;
+    td.classList.remove('editing');
+    saveHistory();
+    render();
+  };
+  input.addEventListener('blur', finish);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); input.blur(); }
+  });
+}
+
+function sortTable(el, colIdx) {
+  const rows = el.rows;
+  const header = rows[0];
+  const data = rows.slice(1);
+  const dir = el.sortDir === 'asc' ? 'desc' : 'asc';
+  el.sortDir = dir;
+  data.sort((a, b) => {
+    const va = a[colIdx] || '', vb = b[colIdx] || '';
+    const na = parseFloat(va), nb = parseFloat(vb);
+    if (!isNaN(na) && !isNaN(nb)) return dir === 'asc' ? na - nb : nb - na;
+    return dir === 'asc' ? va.localeCompare(vb) : vb.localeCompare(va);
+  });
+  el.rows = [header, ...data];
+  saveHistory();
+  render();
+}
+
+// ============ СОЗДАНИЕ ЭЛЕМЕНТОВ ============
+function createElement(type, x, y, props = {}) {
+  const el = { id: uid(), type, x, y, ...props };
+  if (type === 'sticker' && !el.width) el.width = 160;
+  if (type === 'sticker' && !el.height) el.height = 80;
+  if (type === 'text' && !el.width) el.width = 200;
+  if (type === 'text' && !el.height) el.height = 30;
+  if (type === 'code' && !el.width) el.width = 300;
+  if (type === 'code' && !el.height) el.height = 150;
+  if (type === 'image' && !el.width) el.width = 200;
+  if (type === 'image' && !el.height) el.height = 150;
+  if (type === 'video' && !el.width) el.width = 320;
+  if (type === 'video' && !el.height) el.height = 240;
+  state.elements.push(el);
+  saveHistory();
+  render();
+  return el;
+}
+
+// ============ ОБРАБОТКА МЫШИ ============
+let mouseX = 0, mouseY = 0;
+
+viewport.addEventListener('mousedown', (e) => {
+  if (e.target.closest('#toolbar') || e.target.closest('#topbar') || e.target.closest('#pen-colors') || e.target.closest('#context-menu')) return;
+  hideContextMenu();
+  
+  const rect = viewport.getBoundingClientRect();
+  const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+  const w = screenToWorld(sx, sy);
+  mouseX = sx; mouseY = sy;
+  
+  // Space + drag = рука
+  if (state.spaceHeld || state.tool === 'hand' || e.button === 1) {
+    state.isPanning = true;
+    state.dragStart = { x: sx - state.panX, y: sy - state.panY };
+    viewport.style.cursor = 'grabbing';
+    return;
+  }
+  
+  // Ручка
+  if (state.tool === 'pen' && e.button === 0) {
+    state.isDrawing = true;
+    state.currentPath = { id: uid(), type: 'pen', d: `M ${w.x} ${w.y}`, color: state.penColor, width: 3, x: w.x, y: w.y, width: 0, height: 0 };
+    return;
+  }
+  
+  // Ластик
+  if (state.tool === 'eraser' && e.button === 0) {
+    const hit = hitTest(w.x, w.y);
+    if (hit) {
+      state.elements = state.elements.filter(el => el.id !== hit.id);
+      saveHistory();
+      render();
+    }
+    return;
+  }
+  
+  // Соединитель
+  if (state.tool === 'connector' && e.button === 0) {
+    const hit = hitTest(w.x, w.y);
+    if (hit && hit.type !== 'connector' && hit.type !== 'pen') {
+      if (!state.connectorStart) {
+        state.connectorStart = hit;
+        showHint('Кликните на второй элемент');
+      } else {
+        if (state.connectorStart.id !== hit.id) {
+          createElement('connector', 0, 0, { fromId: state.connectorStart.id, toId: hit.id, color: '#666', width: 2 });
+        }
+        state.connectorStart = null;
+        hideHint();
+      }
+    }
+    return;
+  }
+  
+  // Создание элементов
+  if (['sticker', 'text', 'code', 'image', 'video', 'link', 'table'].includes(state.tool) && e.button === 0) {
+    if (state.tool === 'sticker') {
+      const colors = ['#fef3c7', '#fecaca', '#bfdbfe', '#bbf7d0', '#e9d5ff', '#fed7aa'];
+      createElement('sticker', w.x, w.y, { content: 'Новый стикер', color: colors[Math.floor(Math.random() * colors.length)] });
+    } else if (state.tool === 'text') {
+      createElement('text', w.x, w.y, { content: 'Текст', fontSize: 16 });
+    } else if (state.tool === 'code') {
+      createElement('code', w.x, w.y, { content: '// код\nconsole.log("Hello");' });
+    } else if (state.tool === 'image') {
+      fileInput.accept = 'image/*';
+      fileInput.onchange = (ev) => {
+        const file = ev.target.files[0];
+        if (file) {
+          const reader = new FileReader();
+          reader.onload = (e) => createElement('image', w.x, w.y, { src: e.target.result });
+          reader.readAsDataURL(file);
+        }
+      };
+      fileInput.click();
+    } else if (state.tool === 'video') {
+      const url = prompt('URL видео (mp4, YouTube embed):');
+      if (url) createElement('video', w.x, w.y, { src: url });
+    } else if (state.tool === 'link') {
+      const url = prompt('URL ссылки:');
+      if (url) {
+        const label = prompt('Текст ссылки:', url);
+        createElement('link', w.x, w.y, { url, label: label || url });
+      }
+    } else if (state.tool === 'table') {
+      const rows = parseInt(prompt('Строк:', '3')) || 3;
+      const cols = parseInt(prompt('Колонок:', '3')) || 3;
+      const hasHeader = confirm('С заголовком?');
+      const data = [];
+      for (let i = 0; i < rows; i++) {
+        const row = [];
+        for (let j = 0; j < cols; j++) row.push(hasHeader && i === 0 ? `Заголовок ${j+1}` : `Ячейка`);
+        data.push(row);
+      }
+      createElement('table', w.x, w.y, { rows: data, hasHeader, merged: [] });
+    }
+    setTool('select');
+    return;
+  }
+  
+  // Выделение
+  if (state.tool === 'select' && e.button === 0) {
+    const hit = hitTest(w.x, w.y);
+    const handle = e.target.dataset?.pos;
+    
+    if (handle && e.target.dataset.elId) {
+      // Resize
+      state.isResizing = true;
+      state.resizeHandle = handle;
+      state.resizeStart = { x: w.x, y: w.y, elId: e.target.dataset.elId };
+      return;
+    }
+    
+    if (hit) {
+      if (e.ctrlKey || e.metaKey) {
+        if (state.selection.has(hit.id)) state.selection.delete(hit.id);
+        else state.selection.add(hit.id);
+      } else if (!state.selection.has(hit.id)) {
+        state.selection.clear();
+        state.selection.add(hit.id);
+      }
+      state.isDragging = true;
+      state.dragStart = { x: w.x, y: w.y, positions: Array.from(state.selection).map(id => {
+        const el = state.elements.find(e => e.id === id);
+        return { id, x: el.x, y: el.y };
+      })};
+    } else {
+      if (!e.ctrlKey && !e.metaKey) state.selection.clear();
+      state.isSelecting = true;
+      state.dragStart = { x: w.x, y: w.y };
+    }
+    render();
+  }
+});
+
+viewport.addEventListener('mousemove', (e) => {
+  const rect = viewport.getBoundingClientRect();
+  const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+  const w = screenToWorld(sx, sy);
+  mouseX = sx; mouseY = sy;
+  
+  if (state.isPanning) {
+    state.panX = sx - state.dragStart.x;
+    state.panY = sy - state.dragStart.y;
+    updateTransform();
+  } else if (state.isDrawing && state.currentPath) {
+    state.currentPath.d += ` L ${w.x} ${w.y}`;
+    // Обновляем bounding box
+    const path = svgLayer.querySelector(`[data-id="${state.currentPath.id}"]`);
+    if (!path) {
+      const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      p.setAttribute('d', state.currentPath.d);
+      p.setAttribute('stroke', state.currentPath.color);
+      p.setAttribute('stroke-width', state.currentPath.width);
+      p.setAttribute('fill', 'none');
+      p.setAttribute('stroke-linecap', 'round');
+      p.dataset.id = state.currentPath.id;
+      svgLayer.appendChild(p);
+    } else {
+      path.setAttribute('d', state.currentPath.d);
+    }
+  } else if (state.isDragging && state.dragStart) {
+    const dx = w.x - state.dragStart.x, dy = w.y - state.dragStart.y;
+    state.dragStart.positions.forEach(p => {
+      const el = state.elements.find(e => e.id === p.id);
+      if (el) { el.x = p.x + dx; el.y = p.y + dy; }
+    });
+    render();
+  } else if (state.isResizing && state.resizeStart) {
+    const el = state.elements.find(e => e.id === state.resizeStart.elId);
+    if (el) {
+      const dx = w.x - state.resizeStart.x, dy = w.y - state.resizeStart.y;
+      const pos = state.resizeHandle;
+      let nx = el.x, ny = el.y, nw = el.width || 100, nh = el.height || 50;
+      if (pos.includes('e')) nw = Math.max(20, (el.width || 100) + dx);
+      if (pos.includes('w')) { nx = el.x + dx; nw = Math.max(20, (el.width || 100) - dx); }
+      if (pos.includes('s')) nh = Math.max(20, (el.height || 50) + dy);
+      if (pos.includes('n')) { ny = el.y + dy; nh = Math.max(20, (el.height || 50) - dy); }
+      if (e.shiftKey) {
+        const ratio = (el.width || 100) / (el.height || 50);
+        if (pos.includes('e') || pos.includes('w')) nh = nw / ratio;
+        else nw = nh * ratio;
+      }
+      el.x = nx; el.y = ny; el.width = nw; el.height = nh;
+      render();
+    }
+  } else if (state.isSelecting && state.dragStart) {
+    // Визуальная рамка выделения
+    let selBox = svgLayer.querySelector('.selection-box-live');
+    if (!selBox) {
+      selBox = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      selBox.setAttribute('class', 'selection-box-live selection-box');
+      svgLayer.appendChild(selBox);
+    }
+    const x = Math.min(state.dragStart.x, w.x), y = Math.min(state.dragStart.y, w.y);
+    const w2 = Math.abs(w.x - state.dragStart.x), h = Math.abs(w.y - state.dragStart.y);
+    selBox.setAttribute('x', x); selBox.setAttribute('y', y);
+    selBox.setAttribute('width', w2); selBox.setAttribute('height', h);
+  }
+});
+
+viewport.addEventListener('mouseup', (e) => {
+  if (state.isPanning) {
+    state.isPanning = false;
+    viewport.style.cursor = '';
+  } else if (state.isDrawing && state.currentPath) {
+    state.elements.push(state.currentPath);
+    state.currentPath = null;
+    state.isDrawing = false;
+    saveHistory();
+    render();
+  } else if (state.isDragging) {
+    state.isDragging = false;
+    state.dragStart = null;
+    saveHistory();
+  } else if (state.isResizing) {
+    state.isResizing = false;
+    state.resizeHandle = null;
+    state.resizeStart = null;
+    saveHistory();
+  } else if (state.isSelecting) {
+    state.isSelecting = false;
+    const selBox = svgLayer.querySelector('.selection-box-live');
+    if (selBox) selBox.remove();
+    if (state.dragStart) {
+      const w1 = screenToWorld(state.dragStart.x, state.dragStart.y);
+      const w2 = screenToWorld(mouseX, mouseY);
+      const x1 = Math.min(w1.x, w2.x), y1 = Math.min(w1.y, w2.y);
+      const x2 = Math.max(w1.x, w2.x), y2 = Math.max(w1.y, w2.y);
+      state.elements.forEach(el => {
+        if (el.type === 'pen') return;
+        const ex = el.x, ey = el.y, ew = el.width || 100, eh = el.height || 50;
+        if (ex < x2 && ex + ew > x1 && ey < y2 && ey + eh > y1) state.selection.add(el.id);
+      });
+      state.dragStart = null;
+      render();
+    }
+  }
+});
+
+viewport.addEventListener('wheel', (e) => {
+  if (e.ctrlKey || e.metaKey) {
+    e.preventDefault();
+    const delta = e.deltaY > 0 ? 0.9 : 1.1;
+    setZoom(state.zoom * delta, e.clientX, e.clientY);
+  } else {
+    state.panX -= e.deltaX;
+    state.panY -= e.deltaY;
+    updateTransform();
+  }
+}, { passive: false });
+
+// ============ HIT TEST ============
+function hitTest(x, y) {
+  // Проверяем в обратном порядке (сверху вниз)
+  for (let i = state.elements.length - 1; i >= 0; i--) {
+    const el = state.elements[i];
+    if (el.type === 'pen') {
+      // Упрощённо: проверяем близость к bounding box
+      if (x >= el.x - 10 && x <= el.x + (el.width || 0) + 10 && y >= el.y - 10 && y <= el.y + (el.height || 0) + 10) return el;
+    } else {
+      const w = el.width || 100, h = el.height || 50;
+      if (x >= el.x && x <= el.x + w && y >= el.y && y <= el.y + h) return el;
+    }
+  }
+  return null;
+}
+
+// ============ ИНСТРУМЕНТЫ ============
+function setTool(tool) {
+  state.tool = tool;
+  document.querySelectorAll('.tool-btn').forEach(b => b.classList.toggle('active', b.dataset.tool === tool));
+  document.getElementById('pen-colors').classList.toggle('show', tool === 'pen');
+  viewport.style.cursor = tool === 'hand' ? 'grab' : tool === 'pen' ? 'crosshair' : tool === 'eraser' ? 'cell' : 'default';
+}
+
+document.querySelectorAll('.tool-btn').forEach(btn => {
+  btn.addEventListener('click', () => setTool(btn.dataset.tool));
+});
+
+document.querySelectorAll('.color-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    state.penColor = btn.dataset.color;
+    document.getElementById('pen-color-indicator').style.background = btn.dataset.color;
+    document.querySelectorAll('.color-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+  });
+});
+
+// ============ ГОРЯЧИЕ КЛАВИШИ ============
+document.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable) return;
+  
+  if (e.code === 'Space' && !state.spaceHeld) {
+    state.spaceHeld = true;
+    viewport.style.cursor = 'grab';
+    e.preventDefault();
+  }
+  
+  if (e.key === 'v' || e.key === 'V') setTool('select');
+  else if (e.key === 'h' || e.key === 'H') setTool('hand');
+  else if (e.key === 's' || e.key === 'S') setTool('sticker');
+  else if (e.key === 't' || e.key === 'T') setTool('text');
+  else if (e.key === 'p' || e.key === 'P') setTool('pen');
+  else if (e.key === 'e' || e.key === 'E') setTool('eraser');
+  else if (e.key === 'a' || e.key === 'A') setTool('connector');
+  else if (e.key === 'c' || e.key === 'C') setTool('code');
+  else if (e.key === 'н' || e.key === 'Н' || e.key === 'n' || e.key === 'N') setTool('table');
+  else if (e.key === 'r' || e.key === 'R') setTool('select');
+  else if (e.key === 'o' || e.key === 'O') setTool('select');
+  
+  if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); undo(); }
+  if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || (e.shiftKey && e.key === 'Z'))) { e.preventDefault(); redo(); }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'c') { e.preventDefault(); copySelection(); }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'v') { e.preventDefault(); pasteClipboard(); }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'd') { e.preventDefault(); duplicateSelection(); }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'a') { e.preventDefault(); selectAll(); }
+  if (e.key === 'Delete' || e.key === 'Backspace') { deleteSelection(); }
+  if (e.key === '=' || e.key === '+') { e.preventDefault(); setZoom(state.zoom * 1.2); }
+  if (e.key === '-') { e.preventDefault(); setZoom(state.zoom / 1.2); }
+  if (e.key === '0') { e.preventDefault(); state.zoom = 1; state.panX = 0; state.panY = 0; updateTransform(); }
+  if (e.key === 'Escape') { state.selection.clear(); render(); hideContextMenu(); }
+});
+
+document.addEventListener('keyup', (e) => {
+  if (e.code === 'Space') {
+    state.spaceHeld = false;
+    viewport.style.cursor = state.tool === 'hand' ? 'grab' : 'default';
+  }
+});
+
+// ============ ОПЕРАЦИИ С ВЫДЕЛЕНИЕМ ============
+function copySelection() {
+  if (state.selection.size === 0) return;
+  state.clipboard = state.elements.filter(e => state.selection.has(e.id)).map(e => JSON.parse(JSON.stringify(e)));
+  showHint('Скопировано: ' + state.clipboard.length);
+}
+
+function pasteClipboard() {
+  if (!state.clipboard || state.clipboard.length === 0) return;
+  const w = screenToWorld(mouseX, mouseY);
+  const newEls = state.clipboard.map(el => {
+    const ne = JSON.parse(JSON.stringify(el));
+    ne.id = uid();
+    ne.x = w.x + (el.x - (state.clipboard[0].x || 0));
+    ne.y = w.y + (el.y - (state.clipboard[0].y || 0));
+    if (ne.type === 'connector') { /* нужно обновить fromId/toId */ }
+    state.elements.push(ne);
+    return ne;
+  });
+  state.selection.clear();
+  newEls.forEach(el => state.selection.add(el.id));
+  saveHistory();
+  render();
+  showHint('Вставлено: ' + newEls.length);
+}
+
+function duplicateSelection() {
+  copySelection();
+  // Смещаем на 20px
+  state.clipboard.forEach(el => { el.x += 20; el.y += 20; });
+  pasteClipboard();
+}
+
+function deleteSelection() {
+  if (state.selection.size === 0) return;
+  state.elements = state.elements.filter(e => !state.selection.has(e.id));
+  state.selection.clear();
+  saveHistory();
+  render();
+}
+
+function selectAll() {
+  state.selection.clear();
+  state.elements.forEach(el => { if (el.type !== 'connector') state.selection.add(el.id); });
+  render();
+}
+
+function bringToFront() {
+  const selected = state.elements.filter(e => state.selection.has(e.id));
+  state.elements = state.elements.filter(e => !state.selection.has(e.id));
+  state.elements.push(...selected);
+  saveHistory(); render();
+}
+
+function sendToBack() {
+  const selected = state.elements.filter(e => state.selection.has(e.id));
+  state.elements = state.elements.filter(e => !state.selection.has(e.id));
+  state.elements.unshift(...selected);
+  saveHistory(); render();
+}
+
+// ============ КОНТЕКСТНОЕ МЕНЮ ============
+viewport.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  const rect = viewport.getBoundingClientRect();
+  showContextMenu(e.clientX - rect.left, e.clientY - rect.top);
+});
+
+function showContextMenu(x, y) {
+  const w = screenToWorld(x, y);
+  const hit = hitTest(w.x, w.y);
+  if (hit && !state.selection.has(hit.id)) {
+    state.selection.clear();
+    state.selection.add(hit.id);
+    render();
+  }
+  
+  const hasSelection = state.selection.size > 0;
+  contextMenu.innerHTML = `
+    <div class="ctx-item" data-action="copy">Копировать <span class="shortcut">Ctrl+C</span></div>
+    <div class="ctx-item" data-action="paste">Вставить <span class="shortcut">Ctrl+V</span></div>
+    <div class="ctx-item" data-action="duplicate">Дублировать <span class="shortcut">Ctrl+D</span></div>
+    <div class="ctx-sep"></div>
+    <div class="ctx-item" data-action="front">На передний план</div>
+    <div class="ctx-item" data-action="back">На задний план</div>
+    <div class="ctx-sep"></div>
+    <div class="ctx-item" data-action="merge" ${hasSelection ? '' : 'style="opacity:0.4"'}>Объединить (таблица)</div>
+    <div class="ctx-sep"></div>
+    <div class="ctx-item" data-action="delete" style="color:#e03131">Удалить <span class="shortcut">Del</span></div>
+  `;
+  contextMenu.style.left = x + 'px';
+  contextMenu.style.top = y + 'px';
+  contextMenu.classList.add('show');
+  
+  contextMenu.querySelectorAll('.ctx-item').forEach(item => {
+    item.onclick = () => {
+      const action = item.dataset.action;
+      if (action === 'copy') copySelection();
+      else if (action === 'paste') pasteClipboard();
+      else if (action === 'duplicate') duplicateSelection();
+      else if (action === 'front') bringToFront();
+      else if (action === 'back') sendToBack();
+      else if (action === 'delete') deleteSelection();
+      else if (action === 'merge') mergeTableCells();
+      hideContextMenu();
+    };
+  });
+}
+
+function hideContextMenu() { contextMenu.classList.remove('show'); }
+
+function mergeTableCells() {
+  // Найти выделенные ячейки таблицы
+  // Упрощённо: объединяем первые две выделенные ячейки одной таблицы
+  showHint('Выделите ячейки таблицы для объединения');
+}
+
+// ============ ЭКСПОРТ ============
+document.getElementById('btn-export-png').onclick = exportPNG;
+document.getElementById('btn-export-json').onclick = exportJSON;
+document.getElementById('btn-import').onclick = () => {
+  fileInput.accept = '.json,.csv';
+  fileInput.onchange = (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      if (file.name.endsWith('.json')) importJSON(ev.target.result);
+      else if (file.name.endsWith('.csv')) importCSV(ev.target.result);
+    };
+    reader.readAsText(file);
+  };
+  fileInput.click();
+};
+
+function exportPNG() {
+  // Находим bounding box всех элементов
+  if (state.elements.length === 0) { showHint('Доска пуста'); return; }
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  state.elements.forEach(el => {
+    minX = Math.min(minX, el.x); minY = Math.min(minY, el.y);
+    maxX = Math.max(maxX, el.x + (el.width || 100));
+    maxY = Math.max(maxY, el.y + (el.height || 50));
+  });
+  const pad = 40;
+  const w = maxX - minX + pad * 2;
+  const h = maxY - minY + pad * 2;
+  const scale = 2;
+  
+  const canvas = document.createElement('canvas');
+  canvas.width = w * scale; canvas.height = h * scale;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(scale, scale);
+  ctx.fillStyle = '#f5f5f7';
+  ctx.fillRect(0, 0, w, h);
+  
+  // Рисуем сетку
+  ctx.fillStyle = '#c0c0c0';
+  for (let x = 0; x < w; x += 20) for (let y = 0; y < h; y += 20) ctx.fillRect(x, y, 1, 1);
+  
+  // Рисуем SVG элементы
+  const svgClone = svgLayer.cloneNode(true);
+  svgClone.setAttribute('width', w);
+  svgClone.setAttribute('height', h);
+  svgClone.setAttribute('viewBox', `${minX - pad} ${minY - pad} ${w} ${h}`);
+  const svgData = new XMLSerializer().serializeToString(svgClone);
+  const img = new Image();
+  img.onload = () => {
+    ctx.drawImage(img, 0, 0, w, h);
+    const link = document.createElement('a');
+    link.download = 'board.png';
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+    showHint('PNG экспортирован (2x)');
+  };
+  img.src = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svgData)));
+}
+
+function exportJSON() {
+  const data = { elements: state.elements, version: 1 };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const link = document.createElement('a');
+  link.download = 'board.json';
+  link.href = URL.createObjectURL(blob);
+  link.click();
+  showHint('JSON экспортирован');
+}
+
+function importJSON(data) {
+  try {
+    const parsed = JSON.parse(data);
+    if (parsed.elements) {
+      state.elements = parsed.elements;
+      saveHistory();
+      render();
+      fitAll();
+      showHint('Импортировано: ' + state.elements.length + ' элементов');
+    }
+  } catch(e) { showHint('Ошибка импорта'); }
+}
+
+function importCSV(data) {
+  const lines = data.split(/\r?\n/).filter(l => l.trim());
+  if (lines.length === 0) return;
+  const rows = lines.map(l => l.split(/[,;\t]/).map(c => c.trim().replace(/^"|"$/g, '')));
+  const w = screenToWorld(mouseX, mouseY);
+  createElement('table', w.x, w.y, { rows, hasHeader: true, merged: [] });
+  showHint('Таблица импортирована: ' + rows.length + ' строк');
+}
+
+// ============ КНОПКИ ВЕРХНЕЙ ПАНЕЛИ ============
+document.getElementById('btn-undo').onclick = undo;
+document.getElementById('btn-redo').onclick = redo;
+document.getElementById('btn-zoom-in').onclick = () => setZoom(state.zoom * 1.2);
+document.getElementById('btn-zoom-out').onclick = () => setZoom(state.zoom / 1.2);
+document.getElementById('btn-zoom-reset').onclick = () => { state.zoom = 1; state.panX = 0; state.panY = 0; updateTransform(); };
+document.getElementById('btn-fit').onclick = fitAll;
+
+// ============ ПОДСКАЗКИ ============
+function showHint(text) {
+  hint.textContent = text;
+  hint.classList.add('show');
+  setTimeout(() => hint.classList.remove('show'), 2500);
+}
+function hideHint() { hint.classList.remove('show'); }
+
+// ============ BROADCAST CHANNEL (имитация совместной работы) ============
+let channel;
+try {
+  channel = new BroadcastChannel('board_sync');
+  channel.onmessage = (e) => {
+    if (e.data.type === 'sync') {
+      // В реальном приложении здесь merge изменений
+      console.log('Sync from other tab', e.data);
+    }
+  };
+} catch(e) {}
+
+function broadcastChange() {
+  if (channel) channel.postMessage({ type: 'sync', elements: state.elements });
+}
+
+// ============ ИНИЦИАЛИЗАЦИЯ ============
+saveHistory();
+loadFromStorage();
+updateTransform();
+showHint('Горячие клавиши: V H S T P E A C Н | Space — рука | Ctrl+колесо — зум');
+
+// Периодическая синхронизация
+setInterval(broadcastChange, 2000);
+</script>
+</body>
+</html>
